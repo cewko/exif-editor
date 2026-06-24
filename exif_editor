@@ -1,0 +1,134 @@
+#!/bin/python3
+
+import os
+import argparse
+from PIL import Image, ExifTags, TiffImagePlugin
+
+
+class PhotoExifEditor:
+    def __init__(self, path):
+        self.path = path
+
+    def check_image_exists(self):
+        if not os.path.exists(self.path):
+            print("No such file exists!")
+            exit(1)
+
+    def get_exif_data(self):
+        """Extract EXIF data from the image"""
+        self.check_image_exists()
+        exif_data = {}
+        gps_coords = None
+
+        try:
+            with Image.open(self.path) as image:
+                exif = image.getexif()
+                if not exif:
+                    print(f"Image '{os.path.basename(self.path)}' "
+                          "does not contain exif data.")
+                    exit(0)
+
+                for tag, value in exif.items():
+                    tag_name = ExifTags.TAGS.get(tag)
+                    if tag_name == "GPSInfo":
+                        gps_coords = self.extract_gps_coords(exif, tag)
+                    else:
+                        if tag_name and not isinstance(
+                            value, (bytes, TiffImagePlugin.IFDRational)):
+                            exif_data[tag_name] = value
+                
+                if gps_coords:
+                    exif_data["GoogleMaps"] = self.create_google_maps_url(gps_coords)
+
+            return exif_data
+        except IOError:
+            print("Files of this format are not supported.")
+            exit(1)
+
+    @staticmethod
+    def extract_gps_coords(exif, tag):
+        """Extract GPS coordinates from 
+        the GPSInfo tag in the EXIF data"""
+        gps_coords = {}
+        tags_for_geo = (
+            "GPSLatitude", "GPSLongitude",
+            "GPSLatitudeRef", "GPSLongitudeRef",
+        )
+        gps_info = exif.get_ifd(tag)
+
+        for gps, coord in gps_info.items():
+            tag_name_gps = ExifTags.GPSTAGS.get(gps)
+            if tag_name_gps in tags_for_geo:
+                gps_coords[tag_name_gps] = coord
+
+        return gps_coords
+
+    def create_google_maps_url(self, gps_coords):
+        """Convert GPS coordinates to a Google Maps URL 
+        and return it as a string."""
+        latitude = self.convert_degrees_to_decimal(
+            *map(float, gps_coords["GPSLatitude"][:3]), 
+            gps_coords["GPSLatitudeRef"])
+        longitude = self.convert_degrees_to_decimal(
+            *map(float, gps_coords["GPSLongitude"][:3]), 
+            gps_coords["GPSLongitudeRef"])
+
+        return f"https://maps.google.com/?q={latitude},{longitude}"
+
+    @staticmethod
+    def convert_degrees_to_decimal(degree, minutes, seconds, direction):
+        """Convert GPS coordinates from degrees, minutes, 
+        and seconds to decimal format"""
+        decimal_degrees = degree + minutes / 60 + seconds / 3600
+        if direction in ("S", "W"):
+            decimal_degrees *= -1
+        return decimal_degrees
+
+    def get_output(self):
+        """Function to get and print the EXIF data of the image"""
+        exif_data = self.get_exif_data()
+        print("-*- Information about the image "
+              f"'{os.path.basename(self.path)}' -*-")
+        for tag, value in exif_data.items():
+            print(f"> {tag}: {value}")
+
+    def clear_exif_data(self):
+        """Remove EXIF data from the image."""
+        self.check_image_exists()
+
+        try:
+            with Image.open(self.path) as image:
+                pixels = list(image.getdata())
+                new_image = Image.new(image.mode, image.size)
+                new_image.putdata(pixels)
+                new_image.save(self.path)
+
+                print("Successfully removed EXIF data!")
+                exit(0)
+        except IOError:
+            print("Files of this format are not supported.")
+            exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog=os.path.basename(__file__),
+        description="get and remove image exif data")
+    parser.add_argument(
+        "path", type=str, help="full path to the image")
+    parser.add_argument(
+        "-c", "--clear", 
+        action="store_true", 
+        help="clear exif from image")
+    argument = parser.parse_args()
+
+    exif_editor = PhotoExifEditor(argument.path)
+
+    if argument.clear:
+        exif_editor.clear_exif_data()
+    else:
+        exif_editor.get_output()
+
+
+if __name__ == '__main__':
+    main()
